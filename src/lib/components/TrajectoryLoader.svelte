@@ -20,6 +20,8 @@
   let dragActive = $state(false);
   let showHtmlImport = $state(false);
   let showHtmlTrajectoryImport = $state(false);
+  let latestRequest = 0;
+  let latestFileRead = 0;
 
   const HTML_TRAJECTORY_DESCRIPTION =
     "Drop an exported HTML trajectory page (one that embeds its data as const DATA = {…}), paste it below, or try the bundled example. It's converted into trajectory JSON and loaded into the viewer.";
@@ -37,23 +39,39 @@
    * @param {string} content
    */
   async function load(content) {
+    // Only the most recent request may publish its result; an older, slower one is dropped.
+    const requestId = ++latestRequest;
     error = null;
-    const parsed = parseJson(content);
-    if (!parsed.success) {
-      error = parsed.errors[0]?.message ?? 'Invalid JSON';
-      return;
-    }
-    const normalized = normalizeTrajectory(parsed.data);
-    if (!normalized.ok) {
-      error = normalized.reason;
-      return;
-    }
     loading = true;
+    // Let the busy state paint before the (potentially large) parse starts.
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    if (requestId !== latestRequest) return;
     try {
-      const lowlight = await ensureHighlighter();
-      onload({ trajectory: normalized, lowlight, json: parsed.formatted });
+      const parsed = parseJson(content);
+      if (!parsed.success) {
+        error = parsed.errors[0]?.message ?? 'Invalid JSON';
+        return;
+      }
+      const normalized = normalizeTrajectory(parsed.data);
+      if (!normalized.ok) {
+        error = normalized.reason;
+        return;
+      }
+      // Syntax highlighting is an enhancement: if it can't load, show plain content.
+      /** @type {Awaited<ReturnType<typeof ensureHighlighter>> | null} */
+      let lowlight = null;
+      try {
+        lowlight = await ensureHighlighter();
+      } catch {
+        lowlight = null;
+      }
+      if (requestId !== latestRequest) return;
+      // `json` is the original text, so "Download JSON" never rewrites numbers or whitespace.
+      onload({ trajectory: normalized, lowlight, json: content });
+    } catch {
+      if (requestId === latestRequest) error = 'The trajectory could not be loaded.';
     } finally {
-      loading = false;
+      if (requestId === latestRequest) loading = false;
     }
   }
 
@@ -76,9 +94,16 @@
 
   /** @param {File} file */
   async function loadFile(file) {
-    const content = await file.text();
-    text = content;
-    await load(content);
+    const readId = ++latestFileRead;
+    try {
+      const content = await file.text();
+      // A newer selection started while this file was being read.
+      if (readId !== latestFileRead) return;
+      text = content;
+      await load(content);
+    } catch {
+      error = `Could not read "${file.name}".`;
+    }
   }
 
   /** @param {DragEvent} e */

@@ -89,6 +89,8 @@ export function computeStats(str) {
   };
 }
 
+const CJK_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
 /**
  * Compute word density — frequency of each word sorted by count descending.
  * Words are lowercased and stripped of leading/trailing punctuation.
@@ -100,12 +102,15 @@ export function computeWordDensity(str, limit = 10) {
   const trimmed = str.trim();
   if (trimmed === '') return [];
 
-  const words = trimmed.split(/\s+/).map((w) => w.replace(/^[^\w]+|[^\w]+$/g, '').toLowerCase());
+  const words = trimmed
+    .split(/\s+/)
+    .map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase());
 
   /** @type {Map<string, number>} */
   const freq = new Map();
   for (const word of words) {
-    if (word === '' || word.length < 3) continue;
+    // The 3-character minimum filters out noise words; CJK words are routinely 1-2 characters.
+    if (word === '' || ([...word].length < 3 && !CJK_PATTERN.test(word))) continue;
     freq.set(word, (freq.get(word) || 0) + 1);
   }
 

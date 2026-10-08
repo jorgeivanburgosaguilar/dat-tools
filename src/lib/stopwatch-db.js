@@ -2,6 +2,8 @@ const DB_NAME = 'StopwatchDB';
 const STORE_NAME = 'records';
 /** @type {IDBDatabase | null} */
 let db = null;
+/** @type {Promise<IDBDatabase> | null} */
+let opening = null;
 
 /**
  * @typedef {Object} StopwatchRecord
@@ -18,13 +20,26 @@ let db = null;
  */
 export async function initDB() {
   if (db) return db;
+  if (opening) return opening;
 
-  return new Promise((resolve, reject) => {
+  opening = new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, 2);
 
-    request.onerror = () => reject(request.error);
+    request.onerror = () => {
+      opening = null;
+      reject(request.error);
+    };
     request.onsuccess = () => {
       db = request.result;
+      // Another tab upgrading the schema, or the browser closing the connection, invalidates it.
+      db.onversionchange = () => {
+        db?.close();
+        db = null;
+      };
+      db.onclose = () => {
+        db = null;
+      };
+      opening = null;
       resolve(db);
     };
 
@@ -35,6 +50,7 @@ export async function initDB() {
       }
     };
   });
+  return opening;
 }
 
 /**
@@ -56,8 +72,10 @@ export async function saveRecord(startTimestamp, endTimestamp, elapsedMs) {
       elapsedMinutes
     });
 
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    // Resolve only once the transaction has durably committed, not merely when the request ran.
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error ?? request.error);
+    transaction.onerror = () => reject(transaction.error ?? request.error);
   });
 }
 
@@ -88,7 +106,8 @@ export async function clearAllRecords() {
     const store = transaction.objectStore(STORE_NAME);
     const request = store.clear();
 
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error ?? request.error);
+    transaction.onerror = () => reject(transaction.error ?? request.error);
   });
 }

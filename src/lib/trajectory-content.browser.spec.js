@@ -154,4 +154,17 @@ describe('trajectory-content', () => {
       expect(html).toContain('data-line="1"');
     });
   });
+
+  describe('external resources', () => {
+    it('drops a remote image source from markdown', () => {
+      const html = renderRichText('## Result\n\n![probe](https://review.invalid/pixel?secret=1)');
+      expect(html).not.toContain('review.invalid');
+      expect(html).not.toMatch(/<img[^>]*\ssrc=/);
+    });
+
+    it('drops a remote image source from raw html content', () => {
+      const html = renderRichText('<p>hi</p><img src="https://review.invalid/p.png" alt="x">');
+      expect(html).not.toContain('review.invalid');
+    });
+  });
 });

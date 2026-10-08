@@ -207,12 +207,20 @@ function highlightBlock(root, textNodes, lowerQuery, startIndex) {
     idx = lower.indexOf(lowerQuery, idx + lowerQuery.length);
   }
 
+  // Both `matches` and the nodes' ranges are ordered and non-overlapping, so a moving cursor into
+  // `matches` visits each match only for the nodes it actually touches (a match never needs to be
+  // compared with every node in the block).
+  let firstCandidate = 0;
   textNodes.forEach((textNode, i) => {
     const nodeStart = boundaries[i];
     const nodeEnd = nodeStart + values[i].length;
+    while (firstCandidate < matches.length && matches[firstCandidate].end <= nodeStart) {
+      firstCandidate++;
+    }
     /** @type {{ start: number, end: number, matchIndex: number }[]} */
     const intervals = [];
-    for (const m of matches) {
+    for (let k = firstCandidate; k < matches.length && matches[k].start < nodeEnd; k++) {
+      const m = matches[k];
       const start = Math.max(m.start, nodeStart);
       const end = Math.min(m.end, nodeEnd);
       if (start < end) {

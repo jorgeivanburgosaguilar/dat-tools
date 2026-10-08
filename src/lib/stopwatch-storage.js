@@ -39,6 +39,37 @@ export function savePausedSession(session) {
   }
 }
 
+/** @param {unknown} value */
+const isNonNegativeNumber = (value) =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/**
+ * Validates parsed storage contents: parseable JSON of the wrong shape must not seed the timer
+ * with undefined/NaN values. Returns null for anything unusable.
+ * @param {any} value
+ * @returns {PausedSession | null}
+ */
+function normalizeSession(value) {
+  if (!value || typeof value !== 'object') return null;
+  const { elapsedTime, sessionStartTime, lastLapElapsed, lastLapTimestamp, pausedAt } = value;
+  if (
+    !isNonNegativeNumber(elapsedTime) ||
+    !isNonNegativeNumber(sessionStartTime) ||
+    !isNonNegativeNumber(pausedAt)
+  ) {
+    return null;
+  }
+  return {
+    elapsedTime,
+    sessionStartTime,
+    laps: Array.isArray(value.laps) ? value.laps : [],
+    lastLapElapsed: isNonNegativeNumber(lastLapElapsed) ? lastLapElapsed : 0,
+    lastLapTimestamp: isNonNegativeNumber(lastLapTimestamp) ? lastLapTimestamp : 0,
+    pausedAt,
+    reason: value.reason === 'autosave' ? 'autosave' : 'pause'
+  };
+}
+
 /**
  * Loads a previously saved paused session, if one exists.
  * @returns {PausedSession | null}
@@ -47,7 +78,7 @@ export function loadPausedSession() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw);
+    return normalizeSession(JSON.parse(raw));
   } catch {
     return null;
   }

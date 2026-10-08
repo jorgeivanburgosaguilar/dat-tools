@@ -40,6 +40,7 @@
   let shared = $state({
     trajectory: /** @type {import('$lib/agent-trajectory.js').Trajectory | null} */ (null),
     selectedIndex: 0,
+    matchOffsetInStep: 0,
     query: '',
     sourceFilter: 'all',
     toolFilter: 'all',
@@ -101,6 +102,7 @@
     if (!canSend) return;
     sync?.send({
       selectedIndex: shared.selectedIndex,
+      matchOffsetInStep: shared.matchOffsetInStep,
       query: shared.query,
       sourceFilter: shared.sourceFilter,
       toolFilter: shared.toolFilter,
@@ -197,7 +199,7 @@
     const current = effectiveSelectedIndex;
     const next = issueIndices.find((idx) => idx > current);
     shared.selectedIndex = next !== undefined ? next : issueIndices[0];
-    matchOffsetInStep = 0;
+    shared.matchOffsetInStep = 0;
   }
 
   // "Findings" are individual keyword occurrences, not just matching steps - a step with the
@@ -218,11 +220,10 @@
   // change that isn't Next/Prev itself (a fresh query, a manually-picked step, "Next issue") - see
   // the effect below and the `onselect`/`jumpToNextIssue` call sites - so those always land on
   // that step's first match rather than some stale offset left over from earlier navigation.
-  let matchOffsetInStep = $state(0);
 
   $effect(() => {
     shared.query;
-    matchOffsetInStep = 0;
+    shared.matchOffsetInStep = 0;
   });
 
   let matchPosition = $derived.by(() => {
@@ -230,7 +231,7 @@
     const pos = visibleIndices.indexOf(effectiveSelectedIndex);
     if (pos === -1) return 0;
     const before = stepMatchCounts.slice(0, pos).reduce((a, b) => a + b, 0);
-    const clampedOffset = Math.min(matchOffsetInStep, Math.max(stepMatchCounts[pos] - 1, 0));
+    const clampedOffset = Math.min(shared.matchOffsetInStep, Math.max(stepMatchCounts[pos] - 1, 0));
     return before + clampedOffset + 1;
   });
 
@@ -238,12 +239,12 @@
     if (matchCount === 0) return;
     const pos = visibleIndices.indexOf(effectiveSelectedIndex);
     const current = pos === -1 ? 0 : pos;
-    if (matchOffsetInStep + 1 < stepMatchCounts[current]) {
-      matchOffsetInStep += 1;
+    if (shared.matchOffsetInStep + 1 < stepMatchCounts[current]) {
+      shared.matchOffsetInStep += 1;
       return;
     }
     const next = (current + 1) % visibleIndices.length;
-    matchOffsetInStep = 0;
+    shared.matchOffsetInStep = 0;
     shared.selectedIndex = visibleIndices[next];
   }
 
@@ -251,12 +252,12 @@
     if (matchCount === 0) return;
     const pos = visibleIndices.indexOf(effectiveSelectedIndex);
     const current = pos === -1 ? 0 : pos;
-    if (matchOffsetInStep > 0) {
-      matchOffsetInStep -= 1;
+    if (shared.matchOffsetInStep > 0) {
+      shared.matchOffsetInStep -= 1;
       return;
     }
     const prev = (current - 1 + visibleIndices.length) % visibleIndices.length;
-    matchOffsetInStep = Math.max(stepMatchCounts[prev] - 1, 0);
+    shared.matchOffsetInStep = Math.max(stepMatchCounts[prev] - 1, 0);
     shared.selectedIndex = visibleIndices[prev];
   }
 
@@ -332,7 +333,7 @@
       query={shared.query}
       onselect={(i) => {
         shared.selectedIndex = i;
-        matchOffsetInStep = 0;
+        shared.matchOffsetInStep = 0;
       }}
     />
   </div>
@@ -350,7 +351,7 @@
       step={selectedStep}
       {lowlight}
       query={shared.query}
-      matchOffset={matchOffsetInStep}
+      matchOffset={shared.matchOffsetInStep}
     />
   </div>
 {/snippet}

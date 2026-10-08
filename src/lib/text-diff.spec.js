@@ -373,3 +373,37 @@ describe('collapseRows', () => {
     expect(last.count).toBe(17);
   });
 });
+
+describe('computeDiff regressions', () => {
+  it('does not overflow the stack on a very large number of inserted lines', () => {
+    const changed = 'x\n'.repeat(130_000);
+    const result = computeDiff('', changed);
+    expect(result.stats.linesAdded).toBe(130_000);
+    expect(result.stats.tooLarge).toBe(false);
+  });
+
+  it('does not overflow the stack on a very large number of removed lines', () => {
+    const result = computeDiff('x\n'.repeat(130_000), '');
+    expect(result.stats.linesRemoved).toBe(130_000);
+  });
+
+  it('rejects oversized input before splitting it into lines', () => {
+    const big = 'a'.repeat(1_100_000);
+    const result = computeDiff(big, big + 'b');
+    expect(result.stats.tooLarge).toBe(true);
+    expect(result.originalLines).toEqual([]);
+    expect(result.changedLines).toEqual([]);
+    expect(result.rows).toEqual([]);
+  });
+
+  it('explains a difference that only exists in where the line endings are', () => {
+    const result = computeDiff('a\r\nb\n', 'a\nb\r\n');
+    expect(result.stats.identical).toBe(false);
+    expect(result.stats.linesChanged + result.stats.linesAdded + result.stats.linesRemoved).toBe(0);
+    expect(result.stats.eolMismatch).toBe(true);
+  });
+
+  it('does not flag a line-ending mismatch for identical text', () => {
+    expect(computeDiff('a\r\nb', 'a\r\nb').stats.eolMismatch).toBe(false);
+  });
+});

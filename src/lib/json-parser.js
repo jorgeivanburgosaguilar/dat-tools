@@ -1,4 +1,4 @@
-import { parse as jsoncParse } from 'jsonc-parser';
+import { parse as jsoncParse, visit } from 'jsonc-parser';
 
 // Numeric values of jsonc-parser's ParseErrorCode const enum.
 // Imported as plain numbers to avoid 'ambient const enum' errors with verbatimModuleSyntax.
@@ -99,6 +99,7 @@ function friendlyMessage(input, e) {
  * @property {any} data
  * @property {string} formatted
  * @property {string} minified
+ * @property {string[]} warnings - Non-fatal notes, e.g. integers JavaScript cannot represent exactly.
  */
 
 /**
@@ -106,6 +107,32 @@ function friendlyMessage(input, e) {
  * @property {false} success
  * @property {Array<{ message: string, line: number | null, column: number | null }>} errors
  */
+
+/**
+ * Flags integer literals beyond Number.MAX_SAFE_INTEGER: parsing and re-serializing them silently
+ * rounds the value, so Format/Minify output would differ from the input.
+ * @param {string} input
+ * @returns {string[]}
+ */
+function findUnsafeIntegerWarnings(input) {
+  let count = 0;
+  try {
+    visit(input, {
+      onLiteralValue(value, offset, length) {
+        if (typeof value !== 'number') return;
+        const raw = input.slice(offset, offset + length);
+        if (/^-?\d+$/.test(raw) && !Number.isSafeInteger(Number(raw))) count++;
+      }
+    });
+  } catch {
+    return [];
+  }
+  return count > 0
+    ? [
+        `${count} integer${count === 1 ? '' : 's'} exceed${count === 1 ? 's' : ''} 2^53 and may lose precision in the formatted or minified output.`
+      ]
+    : [];
+}
 
 /**
  * Parse a JSON string and return either a success or error result.
@@ -121,18 +148,41 @@ export function parseJson(input) {
   }
   /** @type {Array<{ error: number, offset: number, length: number }>} */
   const parseErrors = [];
-  const data = jsoncParse(input, parseErrors, {
-    allowTrailingComma: false,
-    allowEmptyContent: false,
-    disallowComments: true
-  });
-  if (parseErrors.length === 0) {
+  /** @type {any} */
+  let data;
+  try {
+    data = jsoncParse(input, parseErrors, {
+      allowTrailingComma: false,
+      allowEmptyContent: false,
+      disallowComments: true
+    });
+  } catch {
     return {
-      success: true,
-      data,
-      formatted: JSON.stringify(data, null, 2),
-      minified: JSON.stringify(data)
+      success: false,
+      errors: [{ message: 'JSON is nested too deeply to parse', line: null, column: null }]
     };
+  }
+  if (parseErrors.length === 0) {
+    try {
+      return {
+        success: true,
+        data,
+        formatted: JSON.stringify(data, null, 2),
+        minified: JSON.stringify(data),
+        warnings: findUnsafeIntegerWarnings(input)
+      };
+    } catch {
+      return {
+        success: false,
+        errors: [
+          {
+            message: 'Could not format this JSON — it may be nested too deeply',
+            line: null,
+            column: null
+          }
+        ]
+      };
+    }
   }
   const seen = new Set();
   const errors = parseErrors

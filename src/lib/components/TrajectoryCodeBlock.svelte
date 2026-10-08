@@ -1,5 +1,6 @@
 <script>
   import { untrack } from 'svelte';
+  import { copyText } from '$lib/clipboard.js';
   import { highlightLines } from '$lib/syntax-highlight.js';
   import { loadWrapPreference, saveWrapPreference } from '$lib/wrap-preference.js';
 
@@ -27,14 +28,18 @@
   });
 
   let copied = $state(false);
+  let copyFailed = $state(false);
   /** @type {ReturnType<typeof setTimeout> | null} */
   let copyTimeout = null;
 
   async function copy() {
-    await navigator.clipboard.writeText(code);
-    copied = true;
+    copied = await copyText(code);
+    copyFailed = !copied;
     if (copyTimeout) clearTimeout(copyTimeout);
-    copyTimeout = setTimeout(() => (copied = false), 1500);
+    copyTimeout = setTimeout(() => {
+      copied = false;
+      copyFailed = false;
+    }, 1500);
   }
 </script>
 
@@ -61,7 +66,7 @@
         onclick={copy}
         class="rounded px-2 py-0.5 text-[1em] font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-100"
       >
-        {copied ? '✓ Copied' : 'Copy'}
+        {copied ? '✓ Copied' : copyFailed ? 'Copy failed' : 'Copy'}
       </button>
     </div>
   </div>

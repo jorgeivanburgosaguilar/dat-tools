@@ -1,5 +1,5 @@
 import { marked, Renderer } from 'marked';
-import DOMPurify from 'dompurify';
+import { sanitizeHtml } from './sanitize-html.js';
 
 // marked's stock renderer, used to produce correctly escaped <pre><code> markup for fenced
 // code blocks. Only the data-line attribute below is ours — escaping of the code body and
@@ -196,9 +196,44 @@ marked.use({
     },
     hr(token) {
       return `<hr ${dataLine(token)}>\n`;
+    },
+    list(token) {
+      return baseRenderer.list.call(this, token).replace(/^<(ul|ol)/, `<$1 ${dataLine(token)}`);
+    },
+    listitem(token) {
+      return baseRenderer.listitem.call(this, token).replace(/^<li/, `<li ${dataLine(token)}`);
     }
   }
 });
+
+/** @param {{ raw?: string }} token */
+function newlineCount(token) {
+  return (token.raw?.match(/\n/g) ?? []).length;
+}
+
+/**
+ * Stamps `_lineStart` on every block token, recursing into blockquotes and list items so nested
+ * blocks get an accurate source line too (not just top-level ones).
+ * @param {any[]} tokens
+ * @param {number} startLine
+ */
+function annotateLines(tokens, startLine) {
+  let line = startLine;
+  for (const token of tokens) {
+    token._lineStart = line;
+    if (token.type === 'blockquote' && Array.isArray(token.tokens)) {
+      annotateLines(token.tokens, line);
+    } else if (token.type === 'list' && Array.isArray(token.items)) {
+      let itemLine = line;
+      for (const item of token.items) {
+        item._lineStart = itemLine;
+        if (Array.isArray(item.tokens)) annotateLines(item.tokens, itemLine);
+        itemLine += newlineCount(item);
+      }
+    }
+    line += newlineCount(token);
+  }
+}
 
 /**
  * Parse markdown to sanitized HTML. DOMPurify is imported statically. During SSR/
@@ -223,12 +258,8 @@ export function renderMarkdown(markdown) {
   // eslint-disable-next-line no-misleading-character-class
   const source = markdown.replace(/^[\u200b\u200c\u200d\u200e\u200f\ufeff]/, '');
   const tokens = marked.lexer(source);
-  let line = 1;
-  for (const token of tokens) {
-    /** @type {any} */ (token)._lineStart = line;
-    line += (token.raw.match(/\n/g) ?? []).length;
-  }
+  annotateLines(tokens, 1);
   const raw = /** @type {string} */ (marked.parser(tokens));
   // ADD_ATTR ensures data-line survives DOMPurify sanitization
-  return DOMPurify.isSupported ? DOMPurify.sanitize(raw, { ADD_ATTR: ['data-line'] }) : raw;
+  return sanitizeHtml(raw, { ADD_ATTR: ['data-line'] });
 }

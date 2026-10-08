@@ -32,6 +32,7 @@
   } = $props();
 
   let html = $state('');
+  let readError = $state('');
   let dragActive = $state(false);
   /** @type {HTMLDialogElement | null} */
   let dialogEl = $state(null);
@@ -77,6 +78,7 @@
 
   function handleClose() {
     html = '';
+    readError = '';
     onclose();
   }
 
@@ -90,7 +92,12 @@
 
   /** @param {File} file */
   async function loadFile(file) {
-    html = await file.text();
+    readError = '';
+    try {
+      html = await file.text();
+    } catch {
+      readError = `Could not read "${file.name}".`;
+    }
   }
 
   /** @param {DragEvent} e */
@@ -183,8 +190,10 @@
       class="h-64 resize-none rounded border border-gray-200 bg-white p-3 font-mono text-sm text-gray-900 outline-none placeholder:text-gray-400 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder:text-gray-500"
       {placeholder}></textarea>
 
-    {#if result.error}
-      <p class="mt-2 text-sm text-red-600 dark:text-red-400">{result.error}</p>
+    {#if readError || result.error}
+      <p role="alert" class="mt-2 text-sm text-red-600 dark:text-red-400">
+        {readError || result.error}
+      </p>
     {:else if summary}
       <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{summary}</p>
     {/if}

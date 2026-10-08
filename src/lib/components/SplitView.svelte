@@ -71,7 +71,32 @@
   /** @param {PointerEvent} e */
   function onDividerPointerUp(e) {
     dragging = false;
-    /** @type {HTMLElement} */ (e.currentTarget).releasePointerCapture(e.pointerId);
+    const target = /** @type {HTMLElement} */ (e.currentTarget);
+    if (target.hasPointerCapture(e.pointerId)) target.releasePointerCapture(e.pointerId);
+  }
+
+  // A cancelled gesture (touch interrupted by the OS) or a lost capture never delivers pointerup.
+  function onDividerPointerEnd() {
+    dragging = false;
+  }
+
+  const KEY_STEP = 0.05;
+
+  /** @param {KeyboardEvent} e */
+  function onDividerKeydown(e) {
+    const [toward, away] =
+      layout === 'vertical' ? ['ArrowDown', 'ArrowUp'] : ['ArrowRight', 'ArrowLeft'];
+    // Arrow keys move the divider on screen; with reversed panes that shrinks the first pane.
+    const sign = swapped ? -1 : 1;
+    /** @type {number} */
+    let next;
+    if (e.key === toward) next = ratio + sign * KEY_STEP;
+    else if (e.key === away) next = ratio - sign * KEY_STEP;
+    else if (e.key === 'Home') next = swapped ? maxRatio : minRatio;
+    else if (e.key === 'End') next = swapped ? minRatio : maxRatio;
+    else return;
+    e.preventDefault();
+    ratio = Math.min(maxRatio, Math.max(minRatio, next));
   }
 
   let directionClass = $derived(
@@ -88,7 +113,7 @@
 <div class="flex h-full flex-col">
   <!-- Toolbar -->
   <div
-    class="flex shrink-0 items-center gap-3 border-b border-gray-200 px-3 py-2 dark:border-gray-700"
+    class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700"
   >
     {#if poppedId === null}
       <!-- View mode segmented control -->
@@ -150,7 +175,7 @@
     {/if}
 
     {#if actions}
-      <div class="ml-auto flex items-center gap-1">
+      <div class="ml-auto flex flex-wrap items-center gap-1">
         {@render actions()}
       </div>
     {/if}
@@ -174,15 +199,23 @@
 
     {#if effectiveViewMode === 'split'}
       <!-- Draggable divider -->
+      <!-- ARIA window-splitter pattern: a focusable separator operated by arrow keys. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
         role="separator"
         aria-orientation={layout === 'horizontal' ? 'vertical' : 'horizontal'}
         aria-label="Resize panes"
-        tabindex="-1"
+        tabindex="0"
+        aria-valuemin={Math.round(minRatio * 100)}
+        aria-valuemax={Math.round(maxRatio * 100)}
+        aria-valuenow={Math.round(ratio * 100)}
         onpointerdown={onDividerPointerDown}
         onpointermove={onDividerPointerMove}
         onpointerup={onDividerPointerUp}
-        class="shrink-0 bg-gray-200 transition-colors hover:bg-blue-400 dark:bg-gray-700 dark:hover:bg-blue-500
+        onpointercancel={onDividerPointerEnd}
+        onlostpointercapture={onDividerPointerEnd}
+        onkeydown={onDividerKeydown}
+        class="shrink-0 touch-none bg-gray-200 transition-colors outline-none hover:bg-blue-400 focus-visible:bg-blue-400 dark:bg-gray-700 dark:hover:bg-blue-500 dark:focus-visible:bg-blue-500
           {layout === 'horizontal' ? 'w-1 cursor-col-resize' : 'h-1 cursor-row-resize'}
           {dragging ? 'bg-blue-400 dark:bg-blue-500' : ''}"
       ></div>

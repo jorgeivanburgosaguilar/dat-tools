@@ -301,7 +301,8 @@ describe('Stopwatch', () => {
       expect(loadPausedSession()).not.toBeNull();
 
       await screen.getByRole('button', { name: 'Stop' }).click();
-      expect(loadPausedSession()).toBeNull();
+      // Cleared only after the session record is safely saved, so it is not synchronous.
+      await expect.poll(() => loadPausedSession(), { timeout: 3000 }).toBeNull();
 
       await screen.unmount();
       const remounted = await render(Stopwatch);
@@ -370,6 +371,8 @@ describe('Stopwatch', () => {
       await vi.advanceTimersByTimeAsync(1100);
       await screen.getByRole('button', { name: 'Pause' }).click();
       await screen.getByRole('button', { name: 'Stop' }).click();
+      // The checkpoint is dropped only once the session record is saved.
+      await expect.poll(() => loadPausedSession(), { timeout: 3000 }).toBeNull();
       await screen.unmount();
 
       const remounted = await render(Stopwatch);
@@ -450,5 +453,37 @@ describe('Stopwatch', () => {
       await screen.getByRole('button', { name: 'Clear All', exact: true }).click();
       await expect.element(screen.getByText('No records yet')).toBeVisible();
     });
+  });
+});
+
+describe('Stopwatch timing between ticks', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await clearAllRecords();
+    clearPausedSession();
+  });
+
+  it('pausing between ticks keeps the time since the last tick', async () => {
+    const screen = await render(Stopwatch);
+    await screen.getByRole('button', { name: 'Start' }).click();
+    // The display only refreshes once per second; 1500ms is mid-way between two ticks.
+    await vi.advanceTimersByTimeAsync(1500);
+    await screen.getByRole('button', { name: 'Pause' }).click();
+
+    expect(loadPausedSession()?.elapsedTime).toBe(1500);
+  });
+
+  it('stopping before the first tick still reports the elapsed time', async () => {
+    const onstop = vi.fn();
+    const screen = await render(Stopwatch, { onstop });
+    await screen.getByRole('button', { name: 'Start' }).click();
+    await vi.advanceTimersByTimeAsync(400);
+    await screen.getByRole('button', { name: 'Stop' }).click();
+
+    expect(onstop).toHaveBeenCalledWith(expect.objectContaining({ elapsedTime: 400 }));
   });
 });

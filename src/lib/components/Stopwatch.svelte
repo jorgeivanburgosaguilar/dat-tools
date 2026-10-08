@@ -91,10 +91,20 @@
   });
 
   onMount(async () => {
-    await initDB();
-    await loadRecords();
+    // localStorage restore doesn't depend on IndexedDB, so an unavailable database can't block it.
     restorePausedSession();
+    try {
+      await initDB();
+      await loadRecords();
+    } catch {
+      records = [];
+    }
   });
+
+  /** Samples the clock at the moment of an action instead of trusting the last 1s display tick. */
+  function syncElapsed() {
+    if (isRunning) elapsedTime = Date.now() - startTime;
+  }
 
   /**
    * Restore a previously paused session from localStorage, if one exists,
@@ -175,6 +185,7 @@
    */
   function pause() {
     if (isRunning) {
+      syncElapsed();
       isRunning = false;
       isPaused = true;
 
@@ -191,6 +202,7 @@
   function lap() {
     if (!isRunning) return;
 
+    syncElapsed();
     const now = Date.now();
     const splitMs = elapsedTime - lastLapElapsed;
     laps = [
@@ -213,13 +225,12 @@
    * Stop the stopwatch, call parent callback, and save session record
    */
   async function stop() {
+    if (isRunning) syncElapsed();
     isRunning = false;
     isPaused = false;
     restoredPausedAt = 0;
     restoredFromAutosave = false;
     lastCheckpointElapsed = 0;
-
-    clearPausedSession();
 
     const endTimestamp = Date.now();
 
@@ -244,11 +255,20 @@
 
       const isDuplicate = records.length > 0 && records[0].startTimestamp === sessionStartTime;
       if (!isDuplicate) {
-        await saveRecord(sessionStartTime, endTimestamp, elapsedTime);
-        await loadRecords();
+        try {
+          await saveRecord(sessionStartTime, endTimestamp, elapsedTime);
+          await loadRecords();
+        } catch {
+          // Keep the recovery checkpoint: it is the only copy of this session if the save failed.
+          saveCheckpoint('pause');
+          isPaused = true;
+          return;
+        }
       }
     }
 
+    // Stopping is final, but only once the session is safely recorded (or there is nothing to record).
+    clearPausedSession();
     sessionStartTime = 0;
   }
 

@@ -3,6 +3,7 @@
   import TrajectoryCodeBlock from './TrajectoryCodeBlock.svelte';
   import TrajectoryObservation from './TrajectoryObservation.svelte';
   import MetadataList from './MetadataList.svelte';
+  import { copyText } from '$lib/clipboard.js';
   import { guessCodeLanguage } from '$lib/trajectory-content.js';
   import { displayCallId } from '$lib/agent-trajectory.js';
   import { applyHighlight, clearHighlight, HIGHLIGHT_CLASS } from '$lib/text-highlight.js';
@@ -22,6 +23,20 @@
   /** @type {TrajectoryStepDetailProps} */
   let { step, lowlight = null, query = '', matchOffset = 0 } = $props();
 
+  // Per-window view state for the seven collapsible sections below, driven by the Expand/Collapse
+  // all buttons as well as each section's own <summary>. Deliberately *not* reset when `step`
+  // changes - a reader who collapsed Raw JSON while triaging wants it to stay collapsed while
+  // arrowing through the rest of the steps.
+  let open = $state({
+    message: true,
+    critique: true,
+    reasoning: true,
+    tools: true,
+    observation: true,
+    metrics: true,
+    raw: false
+  });
+
   /** @type {HTMLDivElement | null} */
   let detailRootEl = $state(null);
 
@@ -36,6 +51,7 @@
     step;
     query;
     matchOffset;
+    open.raw;
     clearHighlight(detailRootEl);
   });
 
@@ -50,10 +66,18 @@
   // a full re-serialization of this same step, so every match there is a duplicate of one already
   // reachable elsewhere in this view, and `matchOffset` (computed from `countOccurrences()` over
   // the non-raw search haystack - see agent-trajectory.js's `buildSearchIndex()`) never counts it.
+  /** The navigation target last scrolled to, so toggling Raw JSON open doesn't re-scroll. */
+  let lastNav = { step: /** @type {unknown} */ (null), query: '', matchOffset: -1 };
+
   $effect(() => {
     step;
+    open.raw;
     applyHighlight(detailRootEl, query);
     if (!detailRootEl) return;
+    const navChanged =
+      lastNav.step !== step || lastNav.query !== query || lastNav.matchOffset !== matchOffset;
+    lastNav = { step, query, matchOffset };
+    if (!navChanged) return;
     const marks = detailRootEl.querySelectorAll(`.${HIGHLIGHT_CLASS}`);
     // A single logical occurrence can produce more than one `<mark>` (see `applyHighlight`'s doc
     // comment - a match spanning a node boundary, e.g. a syntax-highlighted token split, gets one
@@ -88,20 +112,6 @@
     !!step && (step.stepObservations.length > 0 || step.observationMetadata.length > 0)
   );
 
-  // Per-window view state for the seven collapsible sections below, driven by the Expand/Collapse
-  // all buttons as well as each section's own <summary>. Deliberately *not* reset when `step`
-  // changes - a reader who collapsed Raw JSON while triaging wants it to stay collapsed while
-  // arrowing through the rest of the steps.
-  let open = $state({
-    message: true,
-    critique: true,
-    reasoning: true,
-    tools: true,
-    observation: true,
-    metrics: true,
-    raw: false
-  });
-
   function expandAll() {
     open = {
       message: true,
@@ -127,15 +137,19 @@
   }
 
   let messageCopied = $state(false);
+  let messageCopyFailed = $state(false);
   /** @type {ReturnType<typeof setTimeout> | null} */
   let messageCopyTimeout = null;
 
   async function copyMessage() {
     if (!step) return;
-    await navigator.clipboard.writeText(step.message);
-    messageCopied = true;
+    messageCopied = await copyText(step.message);
+    messageCopyFailed = !messageCopied;
     if (messageCopyTimeout) clearTimeout(messageCopyTimeout);
-    messageCopyTimeout = setTimeout(() => (messageCopied = false), 1500);
+    messageCopyTimeout = setTimeout(() => {
+      messageCopied = false;
+      messageCopyFailed = false;
+    }, 1500);
   }
 </script>
 
@@ -201,7 +215,7 @@
             }}
             class="rounded px-2 py-0.5 text-[0.85em] font-medium tracking-normal text-gray-500 normal-case hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-100"
           >
-            {messageCopied ? '✓ Copied' : 'Copy'}
+            {messageCopied ? '✓ Copied' : messageCopyFailed ? 'Copy failed' : 'Copy'}
           </button>
         </summary>
         <div
@@ -358,9 +372,12 @@
       >
         Raw JSON
       </summary>
-      <div data-testid="step-raw-json" class="mt-2">
-        <TrajectoryCodeBlock label="step.json" code={rawJson} language="json" {lowlight} />
-      </div>
+      <!-- Mounted only while open: serializing and highlighting a full step is wasted work otherwise. -->
+      {#if open.raw}
+        <div data-testid="step-raw-json" class="mt-2">
+          <TrajectoryCodeBlock label="step.json" code={rawJson} language="json" {lowlight} />
+        </div>
+      {/if}
     </details>
   </div>
 {:else}

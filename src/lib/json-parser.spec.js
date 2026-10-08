@@ -99,3 +99,28 @@ describe('countJsonStats', () => {
     expect(countJsonStats('  hello  ')).toEqual({ lines: 1, chars: 9 });
   });
 });
+
+describe('parseJson robustness', () => {
+  it('returns a recoverable error instead of throwing on extremely deep nesting', () => {
+    const deep = '['.repeat(10_000) + ']'.repeat(10_000);
+    const result = parseJson(deep);
+    expect(result.success).toBe(false);
+  });
+
+  it('recovers on the next small valid document after a deep one', () => {
+    parseJson('['.repeat(10_000) + ']'.repeat(10_000));
+    expect(parseJson('{"a":1}').success).toBe(true);
+  });
+
+  it('warns when an integer is beyond the safe range', () => {
+    const result = parseJson('{"id":9007199254740993}');
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.warnings).toHaveLength(1);
+  });
+
+  it('does not warn for safe integers, decimals or digits inside strings', () => {
+    const result = parseJson('{"a":9007199254740991,"b":1.5,"c":"9007199254740993"}');
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.warnings).toEqual([]);
+  });
+});

@@ -17,6 +17,7 @@
   import { loadWrapPreference, saveWrapPreference } from '$lib/wrap-preference.js';
 
   const TOOL = 'diff-checker';
+  const DETECT_SAMPLE_CHARS = 20_000;
 
   /**
    * @typedef {Object} DiffCheckerProps
@@ -265,8 +266,26 @@
   // never recompute the diff, and nothing here may run during SvelteKit's prerender pass either.
   let canDiff = $derived(shared.original !== '' || shared.changed !== '');
 
+  let diffError = $state('');
+
+  /**
+   * Runs `computeDiff` without letting an unexpected failure escape to the UI.
+   * @returns {ReturnType<typeof computeDiff> | null}
+   */
+  function safeComputeDiff() {
+    try {
+      diffError = '';
+      return computeDiff(shared.original, shared.changed);
+    } catch {
+      diffError = 'The diff could not be computed for this input. Try smaller texts.';
+      return null;
+    }
+  }
+
   function runDiff() {
-    shared.diff = computeDiff(shared.original, shared.changed);
+    const result = safeComputeDiff();
+    if (!result) return;
+    shared.diff = result;
     shared.mode = 'diff';
     scrollTop = 0;
     scrollLeft = 0;
@@ -284,7 +303,7 @@
     const tmp = shared.original;
     shared.original = shared.changed;
     shared.changed = tmp;
-    if (shared.mode === 'diff') shared.diff = computeDiff(shared.original, shared.changed);
+    if (shared.mode === 'diff') shared.diff = safeComputeDiff();
   }
 
   function loadSample() {
@@ -292,7 +311,7 @@
     shared.original = DEFAULT_ORIGINAL;
     shared.changed = DEFAULT_CHANGED;
     shared.languageIsManual = false;
-    if (shared.mode === 'diff') shared.diff = computeDiff(shared.original, shared.changed);
+    if (shared.mode === 'diff') shared.diff = safeComputeDiff();
   }
 
   function clearAll() {
@@ -301,6 +320,7 @@
     shared.changed = '';
     shared.mode = 'edit';
     shared.diff = null;
+    diffError = '';
     shared.showSource = false;
     shared.languageIsManual = false;
   }
@@ -329,7 +349,9 @@
    * from inside an explicit user action, never from module scope or an effect.
    */
   function autoDetectLanguage() {
-    const sample = shared.original || shared.changed;
+    // Rejected input is never detected or highlighted; detection only needs a bounded sample.
+    if (shared.diff?.stats.tooLarge) return;
+    const sample = (shared.original || shared.changed).slice(0, DETECT_SAMPLE_CHARS);
     if (!sample) return;
     highlightLoading = true;
     ensureHighlighter()
@@ -345,10 +367,14 @@
   }
 
   let highlightRunsOriginal = $derived.by(() =>
-    shared.diff ? highlightLines(shared.diff.originalLines, shared.language, lowlight) : []
+    shared.diff && !shared.diff.stats.tooLarge
+      ? highlightLines(shared.diff.originalLines, shared.language, lowlight)
+      : []
   );
   let highlightRunsChanged = $derived.by(() =>
-    shared.diff ? highlightLines(shared.diff.changedLines, shared.language, lowlight) : []
+    shared.diff && !shared.diff.stats.tooLarge
+      ? highlightLines(shared.diff.changedLines, shared.language, lowlight)
+      : []
   );
 
   // Precomputed once per (diff, language, highlighter) change - whitespace glyphs are applied at
@@ -577,7 +603,9 @@
 {/snippet}
 
 {#snippet status()}
-  {#if shared.mode === 'edit'}
+  {#if diffError}
+    <span role="alert" class="text-red-600 dark:text-red-400">{diffError}</span>
+  {:else if shared.mode === 'edit'}
     {shared.original.split('\n').length} / {shared.changed.split('\n').length} lines
   {:else if shared.diff}
     {#if shared.diff.stats.tooLarge}

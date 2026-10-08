@@ -5,26 +5,20 @@
 # ============================================
 # Stage 1: Builder
 # ============================================
-FROM node:lts-alpine AS builder
+FROM node:24-alpine AS builder
 
-# Install wget for pnpm installation
-RUN apk add --no-cache wget
-
-# Install pnpm using standalone script (recommended for Docker)
-RUN wget -qO- https://get.pnpm.io/install.sh | ENV="$HOME/.shrc" SHELL="$(which sh)" sh -
-
-# Add pnpm to PATH
-ENV PNPM_HOME="/root/.local/share/pnpm"
-ENV PATH="$PNPM_HOME:$PATH"
+# pnpm via corepack (bundled with Node) instead of piping a remote install script into a shell
+RUN corepack enable
 
 # Set working directory
 WORKDIR /app
 
-# Copy source code
-COPY . .
+# Install dependencies first so this layer is cached until the manifest or lockfile changes
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
 
-# Install dependencies fresh (node_modules excluded via .dockerignore)
-RUN pnpm install
+# Copy source code (node_modules excluded via .dockerignore)
+COPY . .
 
 # Build the application (outputs to /app/build)
 RUN pnpm run build

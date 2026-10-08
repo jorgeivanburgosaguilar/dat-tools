@@ -104,19 +104,62 @@
     const prevBoundary = displaySizes.slice(0, d).reduce((a, b) => a + b, 0);
     const pairSpan = displaySizes[d] + displaySizes[d + 1];
     if (pairSpan <= 0) return;
-    const minLocal = Math.min(0.5, minRatio / pairSpan);
-    const local = Math.min(1 - minLocal, Math.max(minLocal, (fraction - prevBoundary) / pairSpan));
+    setBoundary(d, (fraction - prevBoundary) / pairSpan);
+  }
 
+  /**
+   * Places the boundary between display panes `d` and `d+1` at `local` (0-1) of their combined
+   * span, clamped so neither pane drops below `minRatio`. Shared by pointer drags and the keyboard.
+   * @param {number} d
+   * @param {number} local
+   */
+  function setBoundary(d, local) {
+    const pairSpan = displaySizes[d] + displaySizes[d + 1];
+    if (pairSpan <= 0) return;
+    const minLocal = Math.min(0.5, minRatio / pairSpan);
+    const clamped = Math.min(1 - minLocal, Math.max(minLocal, local));
     const newSizes = sizes.slice();
-    newSizes[perm[d]] = local * pairSpan;
+    newSizes[perm[d]] = clamped * pairSpan;
     newSizes[perm[d + 1]] = pairSpan - newSizes[perm[d]];
     sizesState = newSizes;
+  }
+
+  const KEY_STEP = 0.05;
+
+  /**
+   * @param {KeyboardEvent} e
+   * @param {number} d
+   */
+  function onDividerKeydown(e, d) {
+    const pairSpan = displaySizes[d] + displaySizes[d + 1];
+    if (pairSpan <= 0) return;
+    const local = displaySizes[d] / pairSpan;
+    const [back, forward] =
+      layout === 'vertical' ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'];
+    if (e.key === back) setBoundary(d, local - KEY_STEP);
+    else if (e.key === forward) setBoundary(d, local + KEY_STEP);
+    else if (e.key === 'Home') setBoundary(d, 0);
+    else if (e.key === 'End') setBoundary(d, 1);
+    else return;
+    e.preventDefault();
+  }
+
+  /** @param {number} d */
+  function dividerPercent(d) {
+    const pairSpan = displaySizes[d] + displaySizes[d + 1];
+    return pairSpan > 0 ? Math.round((displaySizes[d] / pairSpan) * 100) : 50;
   }
 
   /** @param {PointerEvent} e */
   function onDividerPointerUp(e) {
     draggingIndex = null;
-    /** @type {HTMLElement} */ (e.currentTarget).releasePointerCapture(e.pointerId);
+    const target = /** @type {HTMLElement} */ (e.currentTarget);
+    if (target.hasPointerCapture(e.pointerId)) target.releasePointerCapture(e.pointerId);
+  }
+
+  // A cancelled gesture (touch interrupted by the OS) or a lost capture never delivers pointerup.
+  function onDividerPointerEnd() {
+    draggingIndex = null;
   }
 
   /** @param {boolean} active */
@@ -134,9 +177,9 @@
 <div class="flex h-full flex-col">
   <!-- Toolbar: 3-column grid keeps the primary action centered regardless of how wide either side is -->
   <div
-    class="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-gray-200 px-3 py-2 dark:border-gray-700"
+    class="grid shrink-0 grid-cols-1 items-center gap-2 border-b border-gray-200 px-3 py-2 md:grid-cols-[1fr_auto_1fr] md:gap-3 dark:border-gray-700"
   >
-    <div class="flex items-center gap-3">
+    <div class="flex flex-wrap items-center gap-2 md:gap-3">
       <div class="flex overflow-hidden rounded border border-gray-200 text-xs dark:border-gray-700">
         <button
           onclick={() => (focus = null)}
@@ -190,14 +233,16 @@
       {/if}
     </div>
 
-    <div class="justify-self-center">
+    <div class="justify-self-start md:justify-self-center">
       {@render primary?.()}
     </div>
 
     <!-- `overflow-x-auto` + `[&>*]:shrink-0` so a wide toolbar (many filters/buttons) scrolls
          horizontally instead of the browser shrinking each control below its own text's natural
          width, which otherwise wraps button/label text onto multiple lines mid-word. -->
-    <div class="flex items-center gap-1 justify-self-end overflow-x-auto [&>*]:shrink-0">
+    <div
+      class="flex flex-wrap items-center gap-1 justify-self-start md:flex-nowrap md:justify-self-end md:overflow-x-auto [&>*]:shrink-0"
+    >
       {@render actions?.()}
     </div>
   </div>
@@ -215,20 +260,28 @@
       {#each displayPanes as pane, i (pane.id)}
         <div
           class="flex min-h-0 min-w-0 flex-col overflow-hidden"
-          style="flex: 0 0 {displaySizes[i] * 100}%"
+          style="flex: {displaySizes[i]} 1 0%"
         >
           {@render pane.render()}
         </div>
         {#if i < displayPanes.length - 1}
+          <!-- ARIA window-splitter pattern: a focusable separator operated by arrow keys. -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
           <div
             role="separator"
             aria-orientation={layout === 'horizontal' ? 'vertical' : 'horizontal'}
             aria-label="Resize panes"
-            tabindex="-1"
+            tabindex="0"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={dividerPercent(i)}
             onpointerdown={(e) => onDividerPointerDown(e, i)}
             onpointermove={(e) => onDividerPointerMove(e, i)}
             onpointerup={onDividerPointerUp}
-            class="shrink-0 bg-gray-200 transition-colors hover:bg-blue-400 dark:bg-gray-700 dark:hover:bg-blue-500
+            onpointercancel={onDividerPointerEnd}
+            onlostpointercapture={onDividerPointerEnd}
+            onkeydown={(e) => onDividerKeydown(e, i)}
+            class="shrink-0 touch-none bg-gray-200 transition-colors outline-none hover:bg-blue-400 focus-visible:bg-blue-400 dark:bg-gray-700 dark:hover:bg-blue-500 dark:focus-visible:bg-blue-500
               {layout === 'horizontal' ? 'w-1 cursor-col-resize' : 'h-1 cursor-row-resize'}
               {draggingIndex === i ? 'bg-blue-400 dark:bg-blue-500' : ''}"
           ></div>

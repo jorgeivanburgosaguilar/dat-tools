@@ -1,5 +1,6 @@
 <script>
   import { untrack, onMount } from 'svelte';
+  import { copyText } from '$lib/clipboard.js';
   import { parseJson, countJsonStats, DEFAULT_CONTENT } from '$lib/json-parser.js';
   import { loadWrapPreference, saveWrapPreference } from '$lib/wrap-preference.js';
   import { createPopoutSync } from '$lib/popout-sync.js';
@@ -32,6 +33,7 @@
   });
 
   let copied = $state(false);
+  let copyFailed = $state(false);
 
   // Pure functions of shared.input - recomputed independently in every window (owner or either
   // satellite), since `shared.input` itself is kept in sync everywhere regardless of which pane a
@@ -139,9 +141,12 @@
 
   async function copyInput() {
     if (!shared.input) return;
-    await navigator.clipboard.writeText(shared.input);
-    copied = true;
-    setTimeout(() => (copied = false), 1500);
+    copied = await copyText(shared.input);
+    copyFailed = !copied;
+    setTimeout(() => {
+      copied = false;
+      copyFailed = false;
+    }, 1500);
   }
 </script>
 
@@ -151,6 +156,9 @@
       {#if parseResult.success}
         <span class="inline-block h-2 w-2 rounded-full bg-green-500"></span>
         <span class="text-green-600 dark:text-green-400">Valid</span>
+        {#each parseResult.warnings as warning (warning)}
+          <span role="status" class="text-amber-600 dark:text-amber-400">· {warning}</span>
+        {/each}
       {:else}
         <span class="inline-block h-2 w-2 rounded-full bg-red-500"></span>
         <span class="text-red-600 dark:text-red-400">Invalid</span>
@@ -188,7 +196,7 @@
       ? 'text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-100'
       : 'cursor-not-allowed text-gray-300 dark:text-gray-600'}"
   >
-    {copied ? '✓ Copied' : 'Copy'}
+    {copied ? '✓ Copied' : copyFailed ? 'Copy failed' : 'Copy'}
   </button>
   <button
     onclick={loadSample}

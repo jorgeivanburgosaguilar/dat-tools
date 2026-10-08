@@ -229,3 +229,20 @@ describe('computeWordDensity', () => {
     expect(result).toEqual([]);
   });
 });
+
+describe('computeWordDensity with non-ASCII text', () => {
+  it('keeps accented words intact', () => {
+    expect(computeWordDensity('café café')).toEqual([{ word: 'café', count: 2, percentage: 100 }]);
+  });
+
+  it('counts CJK and Cyrillic words instead of dropping them', () => {
+    const words = computeWordDensity('東京 東京 привет привет').map((e) => e.word);
+    expect(words).toEqual(expect.arrayContaining(['東京', 'привет']));
+  });
+
+  it('still trims punctuation around non-ASCII words', () => {
+    expect(computeWordDensity('«señor» señor!')).toEqual([
+      { word: 'señor', count: 2, percentage: 100 }
+    ]);
+  });
+});

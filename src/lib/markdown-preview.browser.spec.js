@@ -42,10 +42,10 @@ describe('renderMarkdown', () => {
 
     it('renders unordered and ordered lists', () => {
       const html = renderMarkdown('- one\n- two\n\n1. first\n2. second');
-      expect(html).toContain('<ul>');
-      expect(html).toContain('<li>one</li>');
-      expect(html).toContain('<ol>');
-      expect(html).toContain('<li>first</li>');
+      expect(html).toMatch(/<ul[^>]*>/);
+      expect(html).toMatch(/<li[^>]*>one<\/li>/);
+      expect(html).toMatch(/<ol[^>]*>/);
+      expect(html).toMatch(/<li[^>]*>first<\/li>/);
     });
 
     it('renders a task list with checked and unchecked items', () => {
@@ -181,23 +181,50 @@ describe('renderMarkdown', () => {
       expect(html).toContain('<pre data-line="3">');
     });
 
-    // Known limitation: only the six overridden renderer functions (heading,
-    // paragraph, code, blockquote, table, hr) receive data-line — the custom
-    // marked.use() config does not override list/listitem, so scroll-sync
-    // cannot locate list items by data-line.
-    it('does not tag list elements with data-line', () => {
-      const html = renderMarkdown('- item one\n- item two');
-      expect(html).toContain('<ul>');
-      expect(html).not.toMatch(/<ul[^>]*data-line/);
-      expect(html).not.toMatch(/<li[^>]*data-line/);
+    it('tags lists and each list item with their source line', () => {
+      const html = renderMarkdown('# Title\n\n- item one\n- item two');
+      expect(html).toContain('<ul data-line="3">');
+      expect(html).toContain('<li data-line="3">item one</li>');
+      expect(html).toContain('<li data-line="4">item two</li>');
     });
 
-    // Known limitation: _lineStart is only assigned to top-level tokens
-    // (renderMarkdown's loop iterates the top-level token list), so a nested
-    // block — like a paragraph inside a blockquote — falls back to "".
-    it('renders an empty data-line for a nested block inside a blockquote', () => {
+    it('tags a block nested inside a blockquote with a real line number', () => {
       const html = renderMarkdown('> nested paragraph');
-      expect(html).toContain('data-line=""');
+      expect(html).toContain('<p data-line="1">nested paragraph</p>');
+      expect(html).not.toContain('data-line=""');
+    });
+
+    it('keeps later top-level anchors accurate after a list and a quote', () => {
+      const html = renderMarkdown('# H\n\n- a\n  - b\n\n> q\n\n# End');
+      expect(html).toContain('<blockquote data-line="6">');
+      expect(html).toContain('<h1 data-line="8">End</h1>');
+    });
+  });
+
+  describe('external resources', () => {
+    it('removes a remote image source so no request can be made', () => {
+      const html = renderMarkdown('![probe](https://review.invalid/pixel?secret=1)');
+      expect(html).not.toContain('review.invalid');
+      expect(html).not.toMatch(/<img[^>]*\ssrc=/);
+      expect(html).toContain('Blocked external image: probe');
+    });
+
+    it('removes protocol-relative and srcset sources', () => {
+      const html = renderMarkdown(
+        '<img src="//review.invalid/a.png"> <img srcset="https://review.invalid/b.png 2x" alt="b">'
+      );
+      expect(html).not.toContain('review.invalid');
+    });
+
+    it('removes inline styles that load remote resources', () => {
+      const html = renderMarkdown('<p style="background:url(https://review.invalid/c.png)">x</p>');
+      expect(html).not.toContain('review.invalid');
+    });
+
+    it('keeps data: and relative image sources', () => {
+      const html = renderMarkdown('![a](data:image/png;base64,AAAA) ![b](local.png)');
+      expect(html).toContain('src="data:image/png;base64,AAAA"');
+      expect(html).toContain('src="local.png"');
     });
   });
 

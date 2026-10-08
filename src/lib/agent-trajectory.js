@@ -706,9 +706,20 @@ function resolveRoot(data) {
  * @returns {Trajectory | TrajectoryError}
  */
 export function normalizeTrajectory(data) {
-  let resolved = resolveRoot(data);
+  // A bare array of role-tagged chat messages must be tried as messages before the generic
+  // "bare array of steps" fallback claims it; messagesToTrajectory returns null for anything else.
+  let resolved = Array.isArray(data) ? null : resolveRoot(data);
   /** @type {unknown[] | null} */
   let rawOverrides = null;
+  if (!resolved && Array.isArray(data)) {
+    const converted = messagesToTrajectory(data);
+    if (converted) {
+      resolved = resolveRoot(converted.trajectory);
+      rawOverrides = converted.rawSteps;
+    } else {
+      resolved = resolveRoot(data);
+    }
+  }
   if (!resolved) {
     const converted = messagesToTrajectory(data);
     if (converted) {
@@ -875,7 +886,9 @@ export function trajectoryStats(trajectory) {
  */
 export function buildSearchIndex(steps) {
   return steps.map((step) => {
-    const parts = [step.message];
+    // The detail view renders a structured message as its parsed fields instead of the raw
+    // text, so index only what is displayed (otherwise the counter exceeds the navigable marks).
+    const parts = step.messageFields.length > 0 ? [] : [step.message];
     if (step.timestamp) parts.push(step.timestamp);
     for (const field of step.messageFields) parts.push(field.value);
     if (step.reasoningContent) parts.push(step.reasoningContent);
@@ -884,7 +897,12 @@ export function buildSearchIndex(steps) {
       parts.push(step.citedCritique.allegation);
       for (const entry of step.citedCritique.metadata) parts.push(entry.value);
     }
-    for (const metric of step.metrics) parts.push(metric.display, String(metric.value));
+    for (const metric of step.metrics) {
+      parts.push(metric.display);
+      // The raw value only matters when locale formatting hides it from the displayed text.
+      const raw = String(metric.value);
+      if (!metric.display.includes(raw)) parts.push(raw);
+    }
     for (const entry of step.metadata) parts.push(entry.value);
     for (const entry of step.observationMetadata) parts.push(entry.value);
     for (const tc of step.toolCalls) {

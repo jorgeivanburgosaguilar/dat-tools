@@ -16,6 +16,7 @@
    * to the editor's textarea.
    */
 
+  import { untrack } from 'svelte';
   import { renderMarkdown } from '$lib/markdown-preview.js';
   import { computePreviewScrollTop, resolveLeadOffsetPx } from '$lib/preview-scroll.js';
   import PopoutButton from './PopoutButton.svelte';
@@ -33,7 +34,24 @@
   /** @type {MarkdownRenderedPaneProps} */
   let { markdown, cursorLine, lineHeightPx, onpopout } = $props();
 
-  let renderedHtml = $derived.by(() => renderMarkdown(markdown));
+  // Re-rendering re-lexes, parses and sanitizes the whole document, so above this size the preview
+  // trails typing by a short pause instead of rebuilding on every keystroke. Smaller documents
+  // render synchronously.
+  const DEBOUNCE_MIN_CHARS = 20_000;
+  const DEBOUNCE_MS = 150;
+
+  let settledMarkdown = $state(untrack(() => markdown));
+
+  $effect(() => {
+    const current = markdown;
+    if (current.length <= DEBOUNCE_MIN_CHARS) return;
+    const timer = setTimeout(() => (settledMarkdown = current), DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  });
+
+  let renderedHtml = $derived.by(() =>
+    renderMarkdown(markdown.length <= DEBOUNCE_MIN_CHARS ? markdown : settledMarkdown)
+  );
 
   /** @type {HTMLDivElement | null} */
   let previewScrollEl = $state(null);
@@ -50,7 +68,8 @@
 
     let target = anchors[0];
     for (const el of anchors) {
-      const elLine = parseInt(el.getAttribute('data-line') || '0', 10);
+      const elLine = parseInt(el.getAttribute('data-line') ?? '', 10);
+      if (Number.isNaN(elLine)) continue; // an unannotated block must not end the search early
       if (elLine <= line) target = el;
       else break;
     }

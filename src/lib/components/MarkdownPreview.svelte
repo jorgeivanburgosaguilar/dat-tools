@@ -1,5 +1,6 @@
 <script>
   import { tick, untrack, onMount } from 'svelte';
+  import { copyText } from '$lib/clipboard.js';
   import { renderMarkdown } from '$lib/markdown-preview.js';
   import { createPopoutSync } from '$lib/popout-sync.js';
   import SplitView from '$lib/components/SplitView.svelte';
@@ -38,6 +39,7 @@
 
   /** @type {'md' | 'html' | ''} */
   let copied = $state('');
+  let copyFailed = $state('');
 
   // Tracks the caret so "Import HTML" can insert at the right spot; defaults to the end of
   // the document so inserting before ever focusing the textarea appends. Deliberately NOT part of
@@ -130,15 +132,25 @@
   }
 
   async function copyMarkdown() {
-    await navigator.clipboard.writeText(shared.markdown);
-    copied = 'md';
-    setTimeout(() => (copied = ''), 1500);
+    await copyWithFeedback('md', shared.markdown);
   }
 
   async function copyHtml() {
-    await navigator.clipboard.writeText(renderMarkdown(shared.markdown));
-    copied = 'html';
-    setTimeout(() => (copied = ''), 1500);
+    await copyWithFeedback('html', renderMarkdown(shared.markdown));
+  }
+
+  /**
+   * @param {'md' | 'html'} kind
+   * @param {string} text
+   */
+  async function copyWithFeedback(kind, text) {
+    const ok = await copyText(text);
+    copied = ok ? kind : '';
+    copyFailed = ok ? '' : kind;
+    setTimeout(() => {
+      copied = '';
+      copyFailed = '';
+    }, 1500);
   }
 
   /**
@@ -196,13 +208,13 @@
     onclick={copyMarkdown}
     class="rounded px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-100"
   >
-    {copied === 'md' ? '✓ Copied' : 'Copy MD'}
+    {copied === 'md' ? '✓ Copied' : copyFailed === 'md' ? 'Copy failed' : 'Copy MD'}
   </button>
   <button
     onclick={copyHtml}
     class="rounded px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-100"
   >
-    {copied === 'html' ? '✓ Copied' : 'Copy HTML'}
+    {copied === 'html' ? '✓ Copied' : copyFailed === 'html' ? 'Copy failed' : 'Copy HTML'}
   </button>
 {/snippet}
 

@@ -16,7 +16,7 @@
  */
 
 import { Marked } from 'marked';
-import DOMPurify from 'dompurify';
+import { sanitizeHtml } from './sanitize-html.js';
 import { detectLanguage, highlightToHtml } from './syntax-highlight.js';
 
 /** @typedef {import('./syntax-highlight.js').Lowlight} Lowlight */
@@ -134,5 +134,5 @@ export function renderRichText(text, lowlight = null) {
     raw = `<p>${escapeHtml(text).replace(/\n/g, '<br>\n')}</p>`;
   }
 
-  return DOMPurify.isSupported ? DOMPurify.sanitize(raw) : raw;
+  return sanitizeHtml(raw);
 }

@@ -70,3 +70,47 @@ describe('stopwatch-storage', () => {
     expect(() => clearPausedSession()).not.toThrow();
   });
 });
+
+describe('stopwatch-storage validation', () => {
+  afterEach(() => {
+    localStorage.removeItem(STORAGE_KEY);
+  });
+
+  it('rejects valid JSON that is not a session object', () => {
+    localStorage.setItem(STORAGE_KEY, '42');
+    expect(loadPausedSession()).toBeNull();
+    localStorage.setItem(STORAGE_KEY, '"text"');
+    expect(loadPausedSession()).toBeNull();
+  });
+
+  it('rejects a session with missing or non-numeric core fields', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ elapsedTime: 'soon', pausedAt: 1 }));
+    expect(loadPausedSession()).toBeNull();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ laps: [] }));
+    expect(loadPausedSession()).toBeNull();
+  });
+
+  it('rejects negative or non-finite times', () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ elapsedTime: -5, sessionStartTime: 1, pausedAt: 1 })
+    );
+    expect(loadPausedSession()).toBeNull();
+  });
+
+  it('fills safe defaults for optional fields that are missing', () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ elapsedTime: 5000, sessionStartTime: 100, pausedAt: 6000 })
+    );
+    expect(loadPausedSession()).toEqual({
+      elapsedTime: 5000,
+      sessionStartTime: 100,
+      laps: [],
+      lastLapElapsed: 0,
+      lastLapTimestamp: 0,
+      pausedAt: 6000,
+      reason: 'pause'
+    });
+  });
+});

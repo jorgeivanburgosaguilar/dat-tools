@@ -367,9 +367,15 @@ export function computeDiff(original, changed, options = {}) {
   const charOpts = { maxCharDiffLength, maxCharDiffMs, similarityThreshold };
 
   const identical = original === changed;
-  const eolMismatch = /\r/.test(original) !== /\r/.test(changed);
-  const originalLines = splitLines(original);
-  const changedLines = splitLines(changed);
+  // Also flag inputs whose only difference is where the line terminators sit, so the status can
+  // explain a diff that is otherwise empty after normalization.
+  const eolMismatch =
+    /\r/.test(original) !== /\r/.test(changed) ||
+    (!identical && normalizeEol(original) === normalizeEol(changed));
+  const tooLarge = original.length + changed.length > MAX_TOTAL_CHARS;
+  // Oversized input is rejected before any splitting or per-line allocation.
+  const originalLines = tooLarge ? [] : splitLines(original);
+  const changedLines = tooLarge ? [] : splitLines(changed);
   const trailingNewline = {
     original: original.length > 0 && normalizeEol(original).endsWith('\n'),
     changed: changed.length > 0 && normalizeEol(changed).endsWith('\n')
@@ -388,7 +394,7 @@ export function computeDiff(original, changed, options = {}) {
     tooLarge: false
   };
 
-  if (original.length + changed.length > MAX_TOTAL_CHARS) {
+  if (tooLarge) {
     stats.tooLarge = true;
     return { rows: [], stats, originalLines, changedLines };
   }
@@ -446,8 +452,9 @@ export function computeDiff(original, changed, options = {}) {
     /** @type {string[]} */
     const addedLines = [];
     while (i < changes.length && (changes[i].added || changes[i].removed)) {
-      if (changes[i].removed) removedLines.push(.../** @type {string[]} */ (changes[i].value));
-      else addedLines.push(.../** @type {string[]} */ (changes[i].value));
+      // Iterative push: spreading a large chunk as call arguments overflows the stack.
+      const target = changes[i].removed ? removedLines : addedLines;
+      for (const line of /** @type {string[]} */ (changes[i].value)) target.push(line);
       i++;
     }
 

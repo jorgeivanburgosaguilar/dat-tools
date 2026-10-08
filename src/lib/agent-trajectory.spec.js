@@ -923,3 +923,49 @@ describe('cited steps and cited critique', () => {
     expect(haystack).toContain('step 8');
   });
 });
+
+describe('normalizeTrajectory with a bare chat-message array', () => {
+  it('converts role-tagged messages instead of treating them as steps', () => {
+    const result = normalizeTrajectory([{ role: 'assistant', content: 'hello' }]);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.steps[0].source).toBe('agent');
+      expect(result.steps[0].message).toBe('hello');
+    }
+  });
+
+  it('still treats a bare array of steps as steps', () => {
+    const result = normalizeTrajectory([{ step_id: 1, source: 'agent', message: 'hi' }]);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.steps[0].message).toBe('hi');
+  });
+});
+
+describe('buildSearchIndex occurrence counts match what is displayed', () => {
+  /** @param {string} haystack @param {string} needle */
+  const occurrences = (haystack, needle) => haystack.split(needle).length - 1;
+
+  it('counts a structured message once, not as raw text and as parsed fields', () => {
+    const result = normalizeTrajectory({
+      steps: [{ step_id: 1, source: 'agent', message: '{"answer":"needle"}' }]
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(occurrences(buildSearchIndex(result.steps)[0], 'needle')).toBe(1);
+  });
+
+  it('counts a numeric metric once', () => {
+    const result = normalizeTrajectory({
+      steps: [{ step_id: 1, source: 'agent', message: 'x', metrics: { prompt_tokens: 812 } }]
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(occurrences(buildSearchIndex(result.steps)[0], '812')).toBe(1);
+  });
+
+  it('still indexes a plain message', () => {
+    const result = normalizeTrajectory({
+      steps: [{ step_id: 1, source: 'agent', message: 'find the needle here' }]
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(occurrences(buildSearchIndex(result.steps)[0], 'needle')).toBe(1);
+  });
+});

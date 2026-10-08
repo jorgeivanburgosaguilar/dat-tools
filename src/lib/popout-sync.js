@@ -188,9 +188,24 @@ function createOwnerSync({ tool, shared, callbacks }) {
       },
       claim(payload) {
         const entry = popped.get(payload.paneId);
-        if (!entry || entry.from !== payload.from) return;
+        if (entry) {
+          // A different window already holds this pane: a stale/superseded satellite.
+          if (entry.from && entry.from !== payload.from) return;
+          entry.from = payload.from;
+          entry.grace.cancel();
+        } else {
+          // This owner just reloaded and has no memory of the pane, but a surviving satellite is
+          // answering `owner-hello`. Adopt it - and its current values - before the default state
+          // can be broadcast over what the user typed there.
+          popped.set(payload.paneId, {
+            from: payload.from,
+            win: null,
+            stopWatching: null,
+            grace: createGraceTimer(() => restorePane(payload.paneId))
+          });
+          reportPopped();
+        }
         applyPatch(shared, payload.patch);
-        entry.grace.cancel();
         bridge.post('state', { paneId: payload.paneId, snapshot: { ...shared } });
       },
       patch({ patch, from: senderFrom }) {
@@ -219,6 +234,12 @@ function createOwnerSync({ tool, shared, callbacks }) {
   // otherwise an owner reload would silently forget every popped pane it had.
   bridge.post('owner-hello', { from: createId() });
 
+  // Let satellites show "disconnected" right away when the owner closes or navigates away.
+  function onOwnerPageHide() {
+    bridge.post('owner-bye', { from });
+  }
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', onOwnerPageHide);
+
   return {
     isSatelliteRequest: false,
     requestedPaneId: null,
@@ -239,10 +260,16 @@ function createOwnerSync({ tool, shared, callbacks }) {
     },
     returnHome() {},
     send(patch) {
+      // With no satellite there is nobody to tell; a later `hello` is answered with a full snapshot.
+      if (popped.size === 0) return;
       bridge.send(patch);
     },
     destroy() {
-      for (const entry of popped.values()) entry.stopWatching?.();
+      if (typeof window !== 'undefined') window.removeEventListener('pagehide', onOwnerPageHide);
+      for (const entry of popped.values()) {
+        entry.stopWatching?.();
+        entry.grace.cancel();
+      }
       bridge.close();
     }
   };
