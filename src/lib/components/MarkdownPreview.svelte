@@ -3,6 +3,7 @@
   import { copyText } from '$lib/clipboard.js';
   import { renderMarkdown } from '$lib/markdown-preview.js';
   import { createPopoutSync } from '$lib/popout-sync.js';
+  import { loadDraft, createDraftSaver } from '$lib/tool-drafts.js';
   import SplitView from '$lib/components/SplitView.svelte';
   import MarkdownEditorPane from '$lib/components/MarkdownEditorPane.svelte';
   import MarkdownRenderedPane from '$lib/components/MarkdownRenderedPane.svelte';
@@ -96,6 +97,19 @@
     });
   });
 
+  // --- Draft persistence (IndexedDB, this browser only) -------------------------------------------
+  // Only the owner window loads/saves: it always holds the full `shared` (a satellite's edits arrive
+  // via applyPatch), so there is exactly one writer. `draftRestored` keeps the prerendered sample
+  // content from overwriting a saved draft before the async load resolves.
+  const saver = createDraftSaver(TOOL);
+  let draftRestored = $state(false);
+  let isOwnerWindow = $derived(syncReady && !isSatelliteRequest);
+
+  $effect(() => {
+    if (!isOwnerWindow || !draftRestored) return;
+    saver.schedule({ markdown: shared.markdown });
+  });
+
   onMount(() => {
     sync = createPopoutSync({
       tool: TOOL,
@@ -121,7 +135,21 @@
     isSatelliteRequest = sync.isSatelliteRequest;
     syncReady = true;
 
+    let active = true;
+    if (!sync.isSatelliteRequest) {
+      loadDraft(TOOL).then((draft) => {
+        if (!active) return;
+        if (typeof draft?.markdown === 'string') {
+          shared.markdown = draft.markdown;
+          caret = draft.markdown.length;
+        }
+        draftRestored = true;
+      });
+    }
+
     return () => {
+      active = false;
+      saver.destroy();
       sync?.destroy();
     };
   });

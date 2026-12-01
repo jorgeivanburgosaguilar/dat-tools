@@ -15,6 +15,7 @@
   import { mergeRuns } from '$lib/diff-render.js';
   import { maxRowHeights } from '$lib/line-gutter.js';
   import { loadWrapPreference, saveWrapPreference } from '$lib/wrap-preference.js';
+  import { loadDraft, createDraftSaver } from '$lib/tool-drafts.js';
 
   const TOOL = 'diff-checker';
   const DETECT_SAMPLE_CHARS = 20_000;
@@ -230,6 +231,27 @@
       });
   });
 
+  // --- Draft persistence (IndexedDB, this browser only) -------------------------------------------
+  // Only the owner window loads/saves (it always holds the full `shared`), so there is exactly one
+  // writer. `diff` itself is not stored - it is large and derived - so a draft that was in diff mode
+  // is recomputed through `runDiff()` on restore. `draftRestored` keeps the prerendered sample text
+  // from overwriting a saved draft before the async load resolves.
+  const saver = createDraftSaver(TOOL);
+  let draftRestored = $state(false);
+
+  $effect(() => {
+    if (!isOwnerWindow || !draftRestored) return;
+    saver.schedule({
+      original: shared.original,
+      changed: shared.changed,
+      mode: shared.mode,
+      language: shared.language,
+      languageIsManual: shared.languageIsManual,
+      showSource: shared.showSource,
+      collapseUnchanged: shared.collapseUnchanged
+    });
+  });
+
   onMount(() => {
     sync = createPopoutSync({
       tool: TOOL,
@@ -257,7 +279,26 @@
     isSatelliteRequest = sync.isSatelliteRequest;
     syncReady = true;
 
+    let active = true;
+    if (!sync.isSatelliteRequest) {
+      loadDraft(TOOL).then((draft) => {
+        if (!active) return;
+        if (draft && typeof draft.original === 'string' && typeof draft.changed === 'string') {
+          shared.original = draft.original;
+          shared.changed = draft.changed;
+          if (typeof draft.language === 'string') shared.language = draft.language;
+          shared.languageIsManual = draft.languageIsManual === true;
+          shared.showSource = draft.showSource === true;
+          shared.collapseUnchanged = draft.collapseUnchanged === true;
+          if (draft.mode === 'diff' && (draft.original !== '' || draft.changed !== '')) runDiff();
+        }
+        draftRestored = true;
+      });
+    }
+
     return () => {
+      active = false;
+      saver.destroy();
       sync?.destroy();
     };
   });

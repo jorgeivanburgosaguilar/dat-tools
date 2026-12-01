@@ -1,7 +1,9 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import AgentTrajectoryViewer from './AgentTrajectoryViewer.svelte';
 import { ownerSessionId } from '$lib/popout-channel.js';
+import { loadDraft, saveDraft, clearDraft } from '$lib/tool-drafts.js';
+import { EXAMPLE_TRAJECTORY } from '$lib/agent-trajectory.js';
 
 const TOOL = 'agent-trajectory-viewer';
 const SESSION_KEY = `dat-tools:popout-session:${TOOL}`;
@@ -20,6 +22,11 @@ async function loadExample(screen) {
 }
 
 describe('AgentTrajectoryViewer', () => {
+  // Drafts persist to IndexedDB across renders, so every test starts from a clean slate.
+  beforeEach(async () => {
+    await clearDraft(TOOL);
+  });
+
   // Every render creates a real BroadcastChannel bridge (createOwnerSync runs unconditionally
   // from onMount) - left unmounted and un-reset, later tests' owner instances would keep sharing
   // both the channel and the sessionStorage-backed session id with every earlier test's still-live
@@ -685,5 +692,47 @@ describe('AgentTrajectoryViewer', () => {
       await owner.unmount();
       await satellite.unmount();
     });
+  });
+});
+
+describe('AgentTrajectoryViewer draft persistence', () => {
+  beforeEach(async () => {
+    await clearDraft(TOOL);
+  });
+  afterEach(async () => {
+    await clearDraft(TOOL);
+  });
+
+  it('restores the last loaded trajectory and selection', async () => {
+    await saveDraft(TOOL, { json: EXAMPLE_TRAJECTORY, selectedIndex: 2 });
+    const screen = await render(AgentTrajectoryViewer);
+    await expect.poll(() => screen.container.querySelectorAll('[data-step-index]').length).toBe(6);
+    await screen.unmount();
+  });
+
+  it('shows the loader when there is no draft', async () => {
+    const screen = await render(AgentTrajectoryViewer);
+    await expect.element(screen.getByRole('button', { name: 'Load example' })).toBeVisible();
+    await screen.unmount();
+  });
+
+  it('drops an unreadable draft and falls back to the loader', async () => {
+    await saveDraft(TOOL, { json: '{ not json' });
+    const screen = await render(AgentTrajectoryViewer);
+    await expect.poll(() => loadDraft(TOOL), { timeout: 3000 }).toBeNull();
+    await expect.element(screen.getByRole('button', { name: 'Load example' })).toBeVisible();
+    await screen.unmount();
+  });
+
+  it('saves the loaded trajectory, and "New JSON" discards it', async () => {
+    const screen = await render(AgentTrajectoryViewer);
+    await loadExample(screen);
+    await expect
+      .poll(async () => (await loadDraft(TOOL))?.json, { timeout: 3000 })
+      .toBe(EXAMPLE_TRAJECTORY);
+
+    await screen.getByRole('button', { name: 'New JSON' }).click();
+    await expect.poll(() => loadDraft(TOOL), { timeout: 3000 }).toBeNull();
+    await screen.unmount();
   });
 });

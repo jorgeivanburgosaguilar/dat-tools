@@ -42,6 +42,23 @@ export default defineConfig({
           include: ['src/**/*.{test,spec}.{js,ts}'],
           exclude: ['src/**/*.svelte.{test,spec}.{js,ts}', 'src/**/*.browser.{test,spec}.{js,ts}']
         }
+      },
+
+      {
+        // Real page lifecycle (close/reopen the browser, navigate away) - things the in-page
+        // `client` project can't do. The global setup serves the actual app; specs drive it with
+        // the Playwright library directly. See AGENTS.md "Dual-project architecture".
+        extends: './vite.config.js',
+        test: {
+          name: 'e2e',
+          environment: 'node',
+          include: ['tests/e2e/**/*.e2e.js'],
+          // Real browser launches and a ticking stopwatch need far more than poll's 1 s default.
+          expect: { requireAssertions: true, poll: { timeout: 15_000 } },
+          globalSetup: ['./tests/e2e/global-setup.js'],
+          testTimeout: 90_000,
+          hookTimeout: 120_000
+        }
       }
     ]
   }

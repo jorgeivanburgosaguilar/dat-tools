@@ -14,6 +14,8 @@
     countOccurrences
   } from '$lib/agent-trajectory.js';
   import { ensureHighlighter } from '$lib/syntax-highlight.js';
+  import { prepareTrajectory } from '$lib/trajectory-load.js';
+  import { loadDraft, clearDraft, createDraftSaver } from '$lib/tool-drafts.js';
 
   const TOOL = 'agent-trajectory-viewer';
 
@@ -125,6 +127,52 @@
       });
   });
 
+  // --- Draft persistence (IndexedDB, this browser only) -------------------------------------------
+  // Only the owner window loads/saves: it's the one that holds `loadedJson` (the exact text that
+  // produced the trajectory). The draft is that text plus the selection/search/filters, and only
+  // exists while a trajectory is loaded; `reset()` discards it. `draftRestored` keeps the empty
+  // initial state from being treated as "nothing to keep" before the async load resolves.
+  const saver = createDraftSaver(TOOL);
+  let draftRestored = $state(false);
+
+  $effect(() => {
+    if (!isOwnerWindow || !draftRestored || !loadedJson) return;
+    saver.schedule({
+      json: loadedJson,
+      selectedIndex: shared.selectedIndex,
+      query: shared.query,
+      sourceFilter: shared.sourceFilter,
+      toolFilter: shared.toolFilter,
+      issueFilter: shared.issueFilter
+    });
+  });
+
+  /**
+   * Restores the last loaded trajectory and the view state around it. Runs from `onMount` (post-
+   * hydration), so the highlighter's dynamic import is safe here.
+   * @param {Record<string, any> | null} draft
+   * @returns {Promise<boolean>} Whether the draft was usable.
+   */
+  async function restoreDraft(draft) {
+    if (typeof draft?.json !== 'string' || !draft.json) return false;
+    const prepared = await prepareTrajectory(draft.json);
+    if (!prepared.ok) return false;
+    // The user loaded something themselves while this was in flight - theirs wins.
+    if (shared.trajectory) return true;
+    handleLoad(prepared.result);
+    const lastStep = prepared.result.trajectory.steps.length - 1;
+    if (Number.isInteger(draft.selectedIndex)) {
+      shared.selectedIndex = Math.min(Math.max(draft.selectedIndex, 0), Math.max(lastStep, 0));
+    }
+    if (typeof draft.query === 'string') shared.query = draft.query;
+    if (typeof draft.sourceFilter === 'string') shared.sourceFilter = draft.sourceFilter;
+    if (typeof draft.toolFilter === 'string') shared.toolFilter = draft.toolFilter;
+    if (['all', 'issues', 'errors', 'warnings'].includes(draft.issueFilter)) {
+      shared.issueFilter = draft.issueFilter;
+    }
+    return true;
+  }
+
   onMount(() => {
     sync = createPopoutSync({
       tool: TOOL,
@@ -150,7 +198,23 @@
     isSatelliteRequest = sync.isSatelliteRequest;
     syncReady = true;
 
+    let active = true;
+    if (!sync.isSatelliteRequest) {
+      loadDraft(TOOL)
+        .then((draft) => (draft ? restoreDraft(draft) : true))
+        .then((usable) => {
+          // An unreadable draft (e.g. saved by an older schema) is dropped rather than retried forever.
+          if (!usable) clearDraft(TOOL);
+        })
+        .catch(() => clearDraft(TOOL))
+        .finally(() => {
+          if (active) draftRestored = true;
+        });
+    }
+
     return () => {
+      active = false;
+      saver.destroy();
       sync?.destroy();
     };
   });
@@ -297,6 +361,9 @@
     shared.selectedIndex = 0;
     lowlight = null;
     loadedJson = '';
+    // Cancel first so a still-pending debounced save can't re-write what was just discarded.
+    saver.cancel();
+    clearDraft(TOOL);
   }
 
   // Saves exactly what's currently loaded, not a re-serialization of the normalized/derived

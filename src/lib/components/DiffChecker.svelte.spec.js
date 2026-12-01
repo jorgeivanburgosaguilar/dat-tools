@@ -1,8 +1,9 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import DiffChecker from './DiffChecker.svelte';
 import { DEFAULT_ORIGINAL, DEFAULT_CHANGED } from '$lib/text-diff.js';
 import { ownerSessionId } from '$lib/popout-channel.js';
+import { loadDraft, saveDraft, clearDraft } from '$lib/tool-drafts.js';
 
 const TOOL = 'diff-checker';
 const SESSION_KEY = `dat-tools:popout-session:${TOOL}`;
@@ -25,6 +26,11 @@ for (const user of users) {
 }`;
 
 describe('DiffChecker', () => {
+  // Drafts persist to IndexedDB across renders, so every test starts from a clean slate.
+  beforeEach(async () => {
+    await clearDraft(TOOL);
+  });
+
   // Every render creates a real BroadcastChannel bridge (see popout-sync.js's createOwnerSync,
   // which runs unconditionally from onMount) - left unmounted and un-reset, later tests' owner
   // instances would keep sharing both the channel and the sessionStorage-backed session id with
@@ -478,5 +484,57 @@ describe('DiffChecker', () => {
       await owner.unmount();
       await satellite.unmount();
     });
+  });
+});
+
+describe('DiffChecker draft persistence', () => {
+  beforeEach(async () => {
+    await clearDraft(TOOL);
+  });
+  afterEach(async () => {
+    await clearDraft(TOOL);
+  });
+
+  it('restores both texts instead of the initial ones', async () => {
+    await saveDraft(TOOL, { original: 'saved left', changed: 'saved right', mode: 'edit' });
+    const screen = await render(DiffChecker, { initialOriginal: 'a', initialChanged: 'b' });
+    await expect
+      .poll(() =>
+        Array.from(screen.container.querySelectorAll('textarea')).map(
+          (/** @type {HTMLTextAreaElement} */ t) => t.value
+        )
+      )
+      .toEqual(['saved left', 'saved right']);
+    await screen.unmount();
+  });
+
+  it('keeps the initial texts when there is no draft', async () => {
+    const screen = await render(DiffChecker, { initialOriginal: 'a', initialChanged: 'b' });
+    expect(
+      Array.from(screen.container.querySelectorAll('textarea')).map(
+        (/** @type {HTMLTextAreaElement} */ t) => t.value
+      )
+    ).toEqual(['a', 'b']);
+    await screen.unmount();
+  });
+
+  it('restores the diff view when the draft was in diff mode', async () => {
+    await saveDraft(TOOL, { original: 'alpha\nbeta', changed: 'alpha\ngamma', mode: 'diff' });
+    const screen = await render(DiffChecker, { initialOriginal: 'a', initialChanged: 'b' });
+    await expect.element(screen.getByText('gamma')).toBeVisible();
+    expect(screen.container.querySelectorAll('textarea')).toHaveLength(0);
+    await screen.unmount();
+  });
+
+  it('saves the texts and mode so they survive a reload', async () => {
+    const screen = await render(DiffChecker, {
+      initialOriginal: 'alpha\nbeta',
+      initialChanged: 'alpha\ngamma'
+    });
+    await screen.getByRole('button', { name: 'Find Difference' }).click();
+    await expect
+      .poll(async () => await loadDraft(TOOL), { timeout: 3000 })
+      .toMatchObject({ original: 'alpha\nbeta', changed: 'alpha\ngamma', mode: 'diff' });
+    await screen.unmount();
   });
 });

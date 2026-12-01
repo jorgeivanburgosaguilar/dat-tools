@@ -44,7 +44,10 @@ A collection of privacy-first, client-side browser utilities for developers. All
 - `pnpm check` and `pnpm lint` must not report already known errors as part of the final state.
 - If any `.svelte` file changed, run the `svelte-autofixer` tool before presenting results.
 - If test files changed or new coverage was added, run `pnpm test` and confirm a clean pass across
-  both Vitest projects before presenting results.
+  all three Vitest projects (`client`, `server`, `e2e`) before presenting results.
+- If you touched persistence (drafts, stopwatch session/records, wrap preference) or anything tied
+  to page close/reload, `pnpm test` must include a passing `e2e` run — don't rely on the in-page
+  specs alone.
 
 ## Testing
 
@@ -52,15 +55,30 @@ A collection of privacy-first, client-side browser utilities for developers. All
 - `expect: { requireAssertions: true }` is set globally in `vite.config.js` — every test must
   contain at least one assertion.
 
-### Dual-project architecture
+### Three-project architecture
 
-`vite.config.js` defines two Vitest projects; a spec file's **name** decides which one runs it —
-there is no manual project selection:
+`vite.config.js` defines three Vitest projects; a spec file's **name/location** decides which one
+runs it — there is no manual project selection:
 
-| Project  | Environment                      | Include globs                                                       |
-| -------- | -------------------------------- | ------------------------------------------------------------------- |
-| `client` | Headless Chromium via Playwright | `src/**/*.svelte.{test,spec}.js`, `src/**/*.browser.{test,spec}.js` |
-| `server` | Node.js                          | `src/**/*.{test,spec}.js` (excluding the two client patterns above) |
+| Project  | Environment                                         | Include globs                                                       |
+| -------- | --------------------------------------------------- | ------------------------------------------------------------------- |
+| `client` | Headless Chromium via Playwright (one page)         | `src/**/*.svelte.{test,spec}.js`, `src/**/*.browser.{test,spec}.js` |
+| `server` | Node.js                                             | `src/**/*.{test,spec}.js` (excluding the two client patterns above) |
+| `e2e`    | Node.js driving real browser processes (Playwright) | `tests/e2e/**/*.e2e.js`                                             |
+
+**`e2e` is only for behavior that needs a real page lifecycle** — closing and relaunching the
+browser, navigating away, persistence across visits. Everything else stays in `client`/`server`,
+which are faster. `tests/e2e/global-setup.js` starts the real app on a free port and warms the
+routes (add a route to its `ROUTES` list when an e2e spec visits a new one); specs read the URL via
+`inject('baseUrl')`. Each visit is a brand-new browser on a temp profile, so state really has to
+survive a close/reopen. Wait with `expect.poll` on something observable, never a fixed sleep, and
+`await page.goto(..., { waitUntil: 'networkidle' })` so interactions don't hit the not-yet-hydrated
+page. `pnpm test` runs all three projects; run just this one with `pnpm vitest --run --project e2e`.
+It uses the same Playwright Chromium the `client` project already needs.
+
+When adding persistence (or anything that must survive a reload) to a tool, add an `e2e` spec for
+it. In-page specs can only fake "come back later" by unmounting, and missed a real data-loss bug
+(edits lost on navigation within the save debounce) that only the e2e run caught.
 
 **Naming rule — pick the suffix by what the code under test needs, not by preference:**
 

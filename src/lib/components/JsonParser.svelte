@@ -4,6 +4,7 @@
   import { parseJson, countJsonStats, DEFAULT_CONTENT } from '$lib/json-parser.js';
   import { loadWrapPreference, saveWrapPreference } from '$lib/wrap-preference.js';
   import { createPopoutSync } from '$lib/popout-sync.js';
+  import { loadDraft, createDraftSaver } from '$lib/tool-drafts.js';
   import SplitView from '$lib/components/SplitView.svelte';
   import CodeEditorPane from '$lib/components/CodeEditorPane.svelte';
   import JsonOutputPane from '$lib/components/JsonOutputPane.svelte';
@@ -64,6 +65,7 @@
    * satellite must send nothing until its handshake snapshot has actually arrived, or it broadcasts
    * its still-default `shared` and clobbers the real value moments before it arrives. */
   let canSend = $derived(syncReady && (isSatelliteRequest ? isSatellite : true));
+  let isOwnerWindow = $derived(syncReady && !isSatelliteRequest);
 
   /** @param {string} id */
   function hostsPane(id) {
@@ -87,6 +89,18 @@
   $effect(() => {
     if (!hostsInput) return;
     saveWrapPreference('json-validator', shared.wrap);
+  });
+
+  // --- Draft persistence (IndexedDB, this browser only) -------------------------------------------
+  // Only the owner window loads/saves: it always holds the full `shared` (a satellite's edits arrive
+  // via applyPatch), so there is exactly one writer. `draftRestored` keeps the prerendered sample
+  // content from overwriting a saved draft before the async load resolves.
+  const saver = createDraftSaver(TOOL);
+  let draftRestored = $state(false);
+
+  $effect(() => {
+    if (!isOwnerWindow || !draftRestored) return;
+    saver.schedule({ input: shared.input });
   });
 
   onMount(() => {
@@ -114,7 +128,18 @@
     isSatelliteRequest = sync.isSatelliteRequest;
     syncReady = true;
 
+    let active = true;
+    if (!sync.isSatelliteRequest) {
+      loadDraft(TOOL).then((draft) => {
+        if (!active) return;
+        if (typeof draft?.input === 'string') shared.input = draft.input;
+        draftRestored = true;
+      });
+    }
+
     return () => {
+      active = false;
+      saver.destroy();
       sync?.destroy();
     };
   });

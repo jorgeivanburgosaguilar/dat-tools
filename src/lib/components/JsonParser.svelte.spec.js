@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import JsonParser from './JsonParser.svelte';
 import { ownerSessionId } from '$lib/popout-channel.js';
+import { loadDraft, saveDraft, clearDraft } from '$lib/tool-drafts.js';
 
 const TOOL = 'json-validator';
 const SESSION_KEY = `dat-tools:popout-session:${TOOL}`;
@@ -14,6 +15,11 @@ function setSearch(search) {
 }
 
 describe('JsonParser', () => {
+  // Drafts persist to IndexedDB across renders, so every test starts from a clean slate.
+  beforeEach(async () => {
+    await clearDraft(TOOL);
+  });
+
   afterEach(() => {
     setSearch('');
     sessionStorage.removeItem(SESSION_KEY);
@@ -178,5 +184,47 @@ describe('JsonParser', () => {
       await owner.unmount();
       await satellite.unmount();
     });
+  });
+});
+
+describe('JsonParser draft persistence', () => {
+  beforeEach(async () => {
+    await clearDraft(TOOL);
+  });
+  afterEach(async () => {
+    await clearDraft(TOOL);
+  });
+
+  it('restores the saved input instead of the initial content', async () => {
+    await saveDraft(TOOL, { input: '{"restored": true}' });
+    const screen = await render(JsonParser, { initialContent: '{"sample": 1}' });
+    await expect
+      .element(screen.getByPlaceholder('Paste your JSON here...'))
+      .toHaveValue('{"restored": true}');
+    await screen.unmount();
+  });
+
+  it('keeps the initial content when there is no draft', async () => {
+    const screen = await render(JsonParser, { initialContent: '{"sample": 1}' });
+    await expect
+      .element(screen.getByPlaceholder('Paste your JSON here...'))
+      .toHaveValue('{"sample": 1}');
+    await screen.unmount();
+  });
+
+  it('restores an intentionally emptied input rather than the sample', async () => {
+    await saveDraft(TOOL, { input: '' });
+    const screen = await render(JsonParser, { initialContent: '{"sample": 1}' });
+    await expect.element(screen.getByPlaceholder('Paste your JSON here...')).toHaveValue('');
+    await screen.unmount();
+  });
+
+  it('saves edits so they survive a reload', async () => {
+    const screen = await render(JsonParser, { initialContent: '{"a":1}' });
+    await screen.getByRole('button', { name: 'Format' }).click();
+    await expect
+      .poll(async () => (await loadDraft(TOOL))?.input, { timeout: 3000 })
+      .toBe('{\n  "a": 1\n}');
+    await screen.unmount();
   });
 });

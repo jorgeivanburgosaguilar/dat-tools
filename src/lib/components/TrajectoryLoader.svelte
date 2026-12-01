@@ -1,7 +1,6 @@
 <script>
-  import { parseJson } from '$lib/json-parser.js';
-  import { normalizeTrajectory, EXAMPLE_TRAJECTORY } from '$lib/agent-trajectory.js';
-  import { ensureHighlighter } from '$lib/syntax-highlight.js';
+  import { EXAMPLE_TRAJECTORY } from '$lib/agent-trajectory.js';
+  import { prepareTrajectory } from '$lib/trajectory-load.js';
   import { htmlToTrajectory, EXAMPLE_TOOL_CALLS_HTML } from '$lib/html-tool-calls.js';
   import { htmlTrajectoryToTrajectory, EXAMPLE_TRAJECTORY_HTML } from '$lib/html-trajectory.js';
   import TrajectoryHtmlImportModal from '$lib/components/TrajectoryHtmlImportModal.svelte';
@@ -34,7 +33,7 @@
   /**
    * Parses, normalizes and prepares the highlighter for `content` - the one place every entry
    * point (paste + Load, drop/pick a file, Load example) funnels through. Only ever runs from a
-   * click/drop handler, never from module scope or an effect, so `ensureHighlighter()`'s dynamic
+   * click/drop handler, never from module scope or an effect, so the highlighter's dynamic
    * import never fires during SvelteKit's prerender pass.
    * @param {string} content
    */
@@ -47,27 +46,13 @@
     await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
     if (requestId !== latestRequest) return;
     try {
-      const parsed = parseJson(content);
-      if (!parsed.success) {
-        error = parsed.errors[0]?.message ?? 'Invalid JSON';
-        return;
-      }
-      const normalized = normalizeTrajectory(parsed.data);
-      if (!normalized.ok) {
-        error = normalized.reason;
-        return;
-      }
-      // Syntax highlighting is an enhancement: if it can't load, show plain content.
-      /** @type {Awaited<ReturnType<typeof ensureHighlighter>> | null} */
-      let lowlight = null;
-      try {
-        lowlight = await ensureHighlighter();
-      } catch {
-        lowlight = null;
-      }
+      const prepared = await prepareTrajectory(content);
       if (requestId !== latestRequest) return;
-      // `json` is the original text, so "Download JSON" never rewrites numbers or whitespace.
-      onload({ trajectory: normalized, lowlight, json: content });
+      if (!prepared.ok) {
+        error = prepared.reason;
+        return;
+      }
+      onload(prepared.result);
     } catch {
       if (requestId === latestRequest) error = 'The trajectory could not be loaded.';
     } finally {
